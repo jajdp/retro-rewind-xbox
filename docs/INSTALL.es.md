@@ -1,205 +1,337 @@
-# Construir el port y meterlo en la consola
+# Compilarlo e instalarlo, paso a paso
 
 *(English: [INSTALL.md](INSTALL.md))*
 
-Ocho pasos. Los cuatro primeros se hacen una vez.
+Esta guía parte de tu propio disco y termina con Retro Rewind funcionando en la consola. Todo va en una
+sola carpeta, `D:\mkw`; si usas otra, cámbiala en todas las órdenes.
 
-## 0. Antes de empezar: dónde se escriben las órdenes
+El port funciona en **una Xbox Series X** y en **una Xbox Series S**, las dos en modo desarrollador; lo
+que se midió en cada una está en el [README](../README.es.md).
 
-Todo lo de esta guía va en **PowerShell**, la terminal normal de Windows: pulsa la tecla
-**Windows**, escribe `powershell` y pulsa **Enter** sobre *Windows PowerShell*. Se abre una ventana
-con una línea que acaba en `>`; ahí escribes la orden y pulsas **Enter**.
+## 0. Dónde se escriben las órdenes
 
-Para ir a una carpeta se usa `cd` con la ruta entre comillas si tiene espacios. Un atajo que ahorra
-errores: abre la carpeta en el Explorador, haz clic en la barra de direcciones, escribe `powershell`
-encima y pulsa **Enter**.
+> **Dónde se escribe:** en **PowerShell 7** —pulsa la tecla **Windows**, escribe `pwsh` y pulsa
+> **Enter**—, en una ventana **normal**: no hace falta «ejecutar como administrador», desde la carpeta
+> de este repositorio.
 
-**No hace falta administrador** en ningún paso de aquí. Y en uno concreto, usarlo lo estropea: el
-certificado del §5 se crea en el almacén del usuario que ejecuta la orden, así que elevado acabaría
-en el del administrador y `signtool`, corriendo como tú, no lo encontraría. Lo único que pide
-administrador es el instalador de Visual Studio, que lo pide él solo.
+Ese aviso se repite delante de cada bloque de órdenes, para que cada uno se entienda solo. Tres cosas que
+conviene saber antes del primero:
 
-**PowerShell 7 no hace falta**: con la que trae Windows basta. Los `.cmd` de la tubería se llaman
-igual en las dos.
+- **Tiene que ser PowerShell 7**, que no viene con Windows. Si al escribir `pwsh` no aparece nada,
+  instálalo con `winget install Microsoft.PowerShell` y vuelve a abrirlo. En el PowerShell que sí trae
+  Windows (el del fondo azul) estos guiones fallan.
+- **No uses una ventana de administrador.** Nada de esto la necesita, y **estropea** un paso: el
+  certificado se crea para quien ejecuta la orden, así que desde una ventana de administrador acaba en
+  otra cuenta y la firma falla sin decir por qué.
+- **Para abrir la ventana ya en la carpeta que toca**, ve a esa carpeta en el Explorador de archivos,
+  haz clic en la barra de direcciones, escribe `pwsh` y pulsa Enter.
 
----
+Para saber si una orden funcionó, escribe `$?` justo después: `True` quiere decir que sí.
 
-## 1. Lo que hace falta antes
+## 1. Qué hace falta
 
-| | Para qué |
+| | |
 |---|---|
-| **Wiicompiled** (0.2.31 es con la que se hizo esto) | Compila tu disco a código nativo. Sin él no hay nada que portar |
-| **Tu disco de Mario Kart Wii** PAL `RMCP01` | Es el que Wiicompiled acepta |
-| **Retro Rewind** (opcional) | Su `Code.pul` es lo único que se compila; las pistas y los menús se leen al arrancar |
-| **Visual Studio 2022** con el componente de **UWP para C++** | Su entorno `store` (`vcvarsall x64 store`), y el `makeappx`/`signtool` del Windows SDK |
-| **El llvm-mingw de Wiicompiled** | clang y `ld.lld` con el ABI de MSVC |
-| **El bundle de UWP**, y **un SDL3 de UWP aparte** | Dawn, `nod`, `libuwp`, libpng, zlib — y el SDL3, que va aparte por lo que dice el §4 |
-| **Python 3** | Los scripts |
-| **Una Xbox en modo desarrollador** y un certificado | Instalar y firmar |
+| **Tu propio disco** | *Mario Kart Wii* PAL (`RMCP01`), en una imagen: `.iso`, `.gcm`, `.gcz`, `.ciso`, `.wbfs`, `.wia` o `.rvz` |
+| **Una Xbox Series X o Series S en modo desarrollador** | Con **5 GB** libres de los 30 GB que comparten las aplicaciones de ese modo |
+| **Un PC con Windows 10 u 11 de 64 bits** | Con **25 GB** libres. Al terminar, todo ocupa unos 10, sin contar tu disco ni Visual Studio |
+| **PowerShell 7** | `winget install Microsoft.PowerShell` |
+| **Git** | `winget install Git.Git` |
+| **Python 3** | `winget install Python.Python.3.13` |
+| **Visual Studio 2022** | Vale la edición Community, que es gratis: `winget install Microsoft.VisualStudio.2022.Community`. Después, en el **Visual Studio Installer**, marca dos cargas de trabajo: **Desarrollo para el escritorio con C++** y **Desarrollo de aplicaciones WinUI** (en versiones anteriores, *Desarrollo de la plataforma universal de Windows*) |
 
-### Las variables de entorno
+Y baja este repositorio:
 
-Los scripts no llevan ninguna ruta de ninguna máquina dentro: las toman de estas cinco variables,
-que se ponen una vez por sesión de terminal.
+> **Dónde se escribe:** en **PowerShell 7** —pulsa la tecla **Windows**, escribe `pwsh` y pulsa
+> **Enter**—, en una ventana **normal**: no hace falta «ejecutar como administrador», desde cualquier
+> carpeta.
 
 ```powershell
-$env:MKW_TOOLKIT  = "C:\mkw\Toolkit\llvm-mingw\bin"   # clang y ld.lld de Wiicompiled
-$env:MKW_UWP_DEP  = "C:\mkw\uwp-dep\x64"               # el bundle (tiene include\ y lib\)
-$env:MKW_UWP_SDL  = "C:\mkw\uwp-dep-sdl\x64"           # el SDL3 de UWP, aparte
-$env:MKW_XBOX     = "C:\mkw\xbox"                       # donde viven package\ y las salidas
-$env:MKW_BASE_PC  = "C:\mkw\Install\Base"              # la carpeta Base de Wiicompiled
+New-Item -ItemType Directory -Force D:\mkw | Out-Null
+git clone https://github.com/jajdp/retro-rewind-xbox.git D:\mkw\retro-rewind-xbox
 ```
 
-Si falta una, el script se detiene diciendo **cuál** y para qué sirve, en vez de fallar más adelante
-con un error que no se entiende.
+## 2. El juego en tu PC
 
-Hay una sexta, `MKW_BUILDWORKSPACE`, que **normalmente no hay que poner**: la carpeta
-`Install\BuildWorkspace` se deduce de las rutas que trae el `compile_commands.json` del paso 2.
-Solo se declara si el script dice que no ha podido deducirla.
+[Wiicompiled](https://github.com/patchzyy/Wiicompiled) convierte tu disco en un programa de Windows. Este
+port parte de lo que deja, así que va primero. Bájalo, junto con
+[Retro Rewind](https://mkwiiki.org/wiki/Retro_Rewind):
 
----
-
-## 2. Compilar el producto para PC primero
-
-De ahí sale lo que necesita el port: el `build.ninja` del perfil que te interese —el juego base,
-Retro Rewind, o los dos— y su base de compilación.
+> **Dónde se escribe:** en **PowerShell 7** —pulsa la tecla **Windows**, escribe `pwsh` y pulsa
+> **Enter**—, en una ventana **normal**: no hace falta «ejecutar como administrador», desde cualquier
+> carpeta.
 
 ```powershell
-# en la carpeta de compilación nativa de Wiicompiled
-ninja -t compdb > compile_commands.json
+curl.exe -L -C - -o D:\mkw\WiiCompiled-Setup.exe https://github.com/patchzyy/Wiicompiled/releases/download/v0.2.31/WiiCompiled-Setup.exe
+curl.exe -L -C - -o D:\mkw\6.12.8-full.zip https://cdn.update.rwfc.net/RetroRewind/zip/6.12.8-full.zip
 ```
 
-Esa **base de compilación** es la entrada de todo lo que viene: no hay que reconfigurar nada con
-CMake, porque el build de PC ya trae sus reglas.
+Son 0,4 y 1,9 GB, y el segundo puede ir despacio: aquí bajó a menos de 1 MB por segundo. Si se corta, da
+otra vez la misma orden y sigue por donde iba.
 
-⚠ **Compílalo y pruébalo en PC antes de seguir.** Si no corre ahí, no va a correr en la consola.
+⚠ **Tienen que ser esas dos versiones**, la 0.2.31 y la 6.12.8. Hay más nuevas de las dos, pero los parches
+buscan el texto exacto de Wiicompiled 0.2.31 y se detienen si no lo encuentran, y ninguna otra versión de
+Retro Rewind se ha probado en la consola. Esto comprueba que lo que bajaste es lo que se usó aquí; tiene que
+decir `True` dos veces:
 
----
-
-## 3. Los parches
-
-**Aurora** (MIT), las dos partes:
+> **Dónde se escribe:** en la misma ventana de **PowerShell 7** que el bloque anterior.
 
 ```powershell
-git apply --directory=C:\mkw\port\aurora-main patches\aurora-uwp.patch
-python tools\parche-aurora.py C:\mkw\port\aurora-main
+(Get-FileHash D:\mkw\WiiCompiled-Setup.exe).Hash -eq 'FC910CACE1F40CC0FEFB62BF6F2918326CFDD045B2EAD2A7E329032C213404D9'
+(Get-FileHash D:\mkw\6.12.8-full.zip).Hash -eq '9DC9F689B2D1BC03F7B9F49E9013F31D2AB31E9B800AA2DA1F6BADBD2ECF21DC'
 ```
 
-El script es idempotente y todo-o-nada: cada cambio comprueba su ancla antes de escribir, y si una
-no cuadra te lo dice sin dejar el archivo a medias.
+Ahora, descomprime el mod y compila tu disco. En la tercera línea, pon la ruta de la imagen de tu disco:
 
-**El runtime de Wiicompiled**: los doce cambios están descritos uno a uno en
-[`HOW-IT-WORKS.es.md`](HOW-IT-WORKS.es.md) —qué archivo, qué pasa y qué hay que hacer—. Aquí no van
-como parche porque Wiicompiled no publica licencia que lo permita; esa sección es la receta.
-
-Todo el delta queda detrás de `MKW_UWP` (runtime) y `AURORA_WINDOWS_STORE` (Aurora), así que el
-mismo árbol **sigue compilando para PC**.
-
----
-
-## 4. El SDL3 de UWP, que va aparte
-
-El bundle principal trae un `SDL3.dll` **de escritorio**: importa `MSVCP140.dll` sin el sufijo
-`_APP`, y un App Container no lo carga. Hace falta un SDL3 compilado para UWP, en su propia carpeta
-(`MKW_UWP_SDL`), y el enlazado toma de ahí `SDL3.lib` y de ningún otro sitio.
-
----
-
-## 5. Un certificado, y tu identidad en el manifiesto
+> **Dónde se escribe:** en la misma ventana de **PowerShell 7** que el bloque anterior.
 
 ```powershell
-$c = New-SelfSignedCertificate -Type Custom -Subject "CN=TuNombre" `
-       -KeyUsage DigitalSignature -FriendlyName "Firma UWP" `
-       -CertStoreLocation "Cert:\CurrentUser\My" `
-       -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+tar -xf D:\mkw\6.12.8-full.zip -C D:\mkw RetroRewind6
+$antes = $env:PSModulePath; $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+D:\mkw\WiiCompiled-Setup.exe --silent --portable --game 'D:\mkw\tu-disco.iso' --install-dir D:\mkw\pc\Install --retro-dir D:\mkw --skip-retro-wfc-payload
+"terminó con el código $LASTEXITCODE"
+$env:PSModulePath = $antes
+```
+
+Tiene que terminar con el `código 0`. En un PC de 12 núcleos llevó menos de 5 minutos, y necesita 20 GB
+libres mientras trabaja. La segunda línea está porque Wiicompiled usa el PowerShell que trae Windows: si se
+lanza desde PowerShell 7 sin ella, se detiene al final del todo con «Get-FileHash is not recognized».
+
+- `--portable` lo deja todo dentro de `D:\mkw\pc`. Aun así, crea un acceso directo en el escritorio y otro en
+  el menú Inicio, los dos con el nombre *wiicompiled (base) (beta)*. Si ya tenías Wiicompiled, a partir de
+  ahora abren esta copia.
+- `--retro-dir` es la carpeta que **contiene** `RetroRewind6`, no la propia `RetroRewind6`.
+- Si falla, el motivo está al final de `%TEMP%\WiiCompiled-setup.log`.
+
+Los juegos para el PC son `D:\mkw\pc\Install\RetroRewind\RetroRewind.exe` y
+`D:\mkw\pc\Install\Base\WiiCompiled.exe`. Si Retro Rewind no funciona en tu PC, tampoco lo hará en la
+consola. **No borres `D:\mkw\pc`**: los pasos siguientes leen de ahí.
+
+## 3. Las credenciales del Device Portal
+
+Los guiones hablan con la consola por su Device Portal, que pide un usuario y una contraseña. Se ponen en
+la consola, en **Dev Home**: en la pestaña *Home*, dentro de *Remote Access*, abre **Remote Access
+Settings**, marca **Enable Xbox Device Portal** y, en *Authentication*, elige **Set username and
+password**. De vuelta en la pestaña *Home*, *Remote Access* enseña una dirección como
+`https://192.168.0.10:11443`: lo del medio es la **dirección IP** de tu consola, que hará falta después.
+
+Los guiones las leen de un archivo que está **fuera de este repositorio**, con una sola línea,
+`usuario:contraseña`:
+
+> **Dónde se escribe:** en **PowerShell 7** —pulsa la tecla **Windows**, escribe `pwsh` y pulsa
+> **Enter**—, en una ventana **normal**: no hace falta «ejecutar como administrador», desde cualquier
+> carpeta.
+
+```powershell
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\xbox-devportal" | Out-Null
+Set-Content "$env:LOCALAPPDATA\xbox-devportal\credenciales.txt" 'tuusuario:tucontraseña' -NoNewline
+```
+
+⚠ **No las pongas nunca en un guion, ni en un commit, ni en una issue.** Son la llave de tu consola
+desde tu red.
+
+## 4. Tu certificado de firma
+
+Un paquete tiene que ir firmado. El certificado es tuyo, se hace una vez y vale cinco años:
+
+> **Dónde se escribe:** en **PowerShell 7** —pulsa la tecla **Windows**, escribe `pwsh` y pulsa
+> **Enter**—, en una ventana **normal**: no hace falta «ejecutar como administrador», desde cualquier
+> carpeta.
+
+```powershell
+$c = New-SelfSignedCertificate -Type Custom -Subject 'CN=TuNombre' -KeyUsage DigitalSignature `
+  -CertStoreLocation 'Cert:\CurrentUser\My' -NotAfter (Get-Date).AddYears(5) `
+  -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
 $c.Thumbprint
 ```
 
-Y en `package\Package.appxmanifest`, los `CHANGE-ME`: `Identity Name`, `Publisher` (**idéntico** al
-sujeto del certificado), `PublisherDisplayName` y el `PhoneProductId` (`[guid]::NewGuid()`).
+(La comilla invertida al final de una línea quiere decir que la orden sigue en la siguiente.)
 
-⚠ **La versión del paquete la pone este manifiesto a mano**, no el empaquetador, y tiene que subir en
-cada paquete nuevo: la consola no reemplaza un paquete por otro de la misma versión.
+Enseña **la huella**, cuarenta letras y números. Apúntala: va en el paso siguiente. No hay que tocar el
+manifiesto: los guiones ponen tu nombre en él, que es lo que exige Windows para aceptar la firma. Tampoco
+hay que instalar el certificado en la consola: en modo desarrollador no lo pide.
 
----
+⚠ **Firma siempre con el mismo.** La consola distingue una aplicación de otra por el nombre del paquete
+y por quién lo firma: con otro certificado sería una aplicación distinta, sin tus partidas.
 
-## 6. Compilar, enlazar, empaquetar
+## 5. Las bibliotecas y las carpetas
 
-**Compilar, dos veces.** La segunda no es opcional: trae ImGui, y sin ella el enlazado deja 20
-símbolos sin resolver.
+La consola necesita sus propias versiones de las bibliotecas de gráficos y de mando. Ya están hechas, en
+[`XboxEmulationHub/uwp-dep`](https://github.com/XboxEmulationHub/uwp-dep), rama **`dusklight`**, commit
+`ae39aa0`:
 
-```powershell
-tools\compilar.cmd C:\mkw\compile_commands.json C:\mkw\obj      --overlay=C:\mkw\port
-tools\compilar.cmd C:\mkw\compile_commands.json C:\mkw\obj-deps --overlay=C:\mkw\port --solo=deps
-```
-
-**Enlazar**, diciendo qué producto quieres:
-
-```powershell
-tools\enlazar.cmd C:\mkw\obj C:\mkw\obj-deps C:\mkw\build\RetroRewind.exe retro
-tools\enlazar.cmd C:\mkw\obj C:\mkw\obj-deps C:\mkw\build\WiiCompiled.exe  base
-```
-
-⚠ Ese último argumento no es decorativo: la compilación deja los objetos de **los dos productos** en
-la misma carpeta, y hay que apartar los del otro. Si no, el juego arranca, pinta el splash y se
-cierra sin escribir nada ([`HOW-IT-WORKS.es.md`](HOW-IT-WORKS.es.md)).
-
-**Empaquetar y firmar:**
+> **Dónde se escribe:** en **PowerShell 7** —pulsa la tecla **Windows**, escribe `pwsh` y pulsa
+> **Enter**—, en una ventana **normal**: no hace falta «ejecutar como administrador», desde cualquier
+> carpeta.
 
 ```powershell
-python tools\empaquetar-uwp.py C:\mkw\build\RetroRewind.exe C:\mkw\build\RetroRewind.msix package
+git clone --filter=blob:none --no-checkout --branch dusklight https://github.com/XboxEmulationHub/uwp-dep.git D:\mkw\uwp-dep
+git -C D:\mkw\uwp-dep checkout ae39aa0
 ```
 
----
+(La segunda enseña un aviso largo sobre un «detached HEAD». Es normal.)
 
-## 7. Instalarlo en la consola
+Y los guiones tienen que saber dónde está cada cosa. La última línea es la huella de tu certificado:
 
-### Antes de tocar nada: cómo tiene que estar la consola
+> **Dónde se escribe:** en **PowerShell 7** —pulsa la tecla **Windows**, escribe `pwsh` y pulsa
+> **Enter**—, en una ventana **normal**: no hace falta «ejecutar como administrador», desde la carpeta
+> de este repositorio, `D:\mkw\retro-rewind-xbox`.
 
-- **En modo desarrollador**, con Dev Home instalado.
-- **Encendida y con tu perfil iniciado.** ⚠ Sin un usuario conectado, la consola **no abre
-  aplicaciones**: el paquete se instala, aparece en la lista y al lanzarlo no pasa nada.
-- **En la misma red que tu PC**, y con su dirección a mano (la dice Dev Home). El Device Portal
-  escucha en el puerto **11443** por HTTPS y pide el usuario y la contraseña
-  que definiste en Dev Home.
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass -Force
+$env:MKW_INSTALL         = 'D:\mkw\pc\Install'   # lo que dejó el paso 2
+$env:MKW_UWP_DEP         = 'D:\mkw\uwp-dep'      # las bibliotecas que acabas de bajar
+$env:MKW_CERT_THUMBPRINT = 'la huella de tu certificado'
+```
 
-Abre `https://<ip>:11443`. ⚠ El navegador avisará de que el certificado del sitio no es de
-confianza: es el de la propia consola. Entra igual —en Edge y Chrome, **Avanzado** → **Continuar
-a … (no seguro)**; en Firefox, **Avanzado** → **Aceptar el riesgo y continuar**.
+⚠ **Esto dura lo que dure abierta la ventana.** Haz el resto en la misma; si la cierras, repite este
+bloque en la nueva. La primera línea deja que esa ventana, y solo esa, ejecute los guiones.
 
-En **My games & apps → Add**: tu `.msix`, y en **Dependency** el
-`Microsoft.VCLibs.x64.14.00.appx` del Windows SDK la primera vez (el manifiesto lo declara, y sin
-él la activación falla con `0x8027025B`). **Certificate** no hace falta: el modo desarrollador
-acepta cualquier paquete firmado.
+Para comprobarlo, esto dice cómo se va a llamar tu paquete:
 
-Si sale `There is not enough space on the disk`, no está llena: la primera instalación de una
-familia va a `D:\DevelopmentFiles`, de unos 5 GB. Se arregla instalando primero una *semilla* con la
-misma identidad y versión más baja.
+> **Dónde se escribe:** en la misma ventana de **PowerShell 7** que el bloque anterior, en la carpeta de
+> este repositorio.
 
----
+```powershell
+tools\paquete.ps1
+```
 
-## 8. El juego y el mod, dentro del paquete
+## 6. Los mosaicos
 
-Los datos van al `LocalState` de la aplicación, por el **File explorer** del Device Portal. El
-primer arranque crea las carpetas; si subes antes, el portal dice que no encuentra la ruta.
+El paquete no se arma sin sus trece imágenes, y aquí no están: las de verdad se hicieron con arte del
+juego, que es de Nintendo. Pon las tuyas en `package\Assets\`: los nombres, las medidas y un guion que saca
+las trece de cuatro, en [`ASSETS.es.md`](ASSETS.es.md).
 
-- el contenido del juego que Wiicompiled espera, tal como lo deja en PC;
-- y, para Retro Rewind, su carpeta `RetroRewind6\` entera: las pistas, los menús y las traducciones
-  se leen **en vivo al arrancar**, así que cambiar el mod no obliga a recompilar nada.
+## 7. Compilar
 
-El registro está en `LocalState\WiiCompiled\Logs\uwp-console.txt`. En una consola es lo único que
-tienes.
+> **Dónde se escribe:** en la misma ventana de **PowerShell 7** del paso 5, en la carpeta de este
+> repositorio.
 
----
+```powershell
+tools\compilar.ps1 todo -Build D:\mkw\uwp
+```
 
-## Si algo no sale bien
+Copia el árbol, lo parchea, compila 773 archivos, los enlaza y deja el paquete firmado en
+`D:\mkw\uwp\build\`. En un PC de 12 núcleos llevó dos minutos y medio y gastó 4 GB de memoria como mucho; si
+el tuyo se queda corto, `-Jobs 8` compila de ocho en ocho. Lo que dejó el paso 2 no se modifica.
 
-| Síntoma | Causa |
+Si algo falla a medias, no hay que empezar de cero. Cada paso se puede repetir solo, poniendo su nombre en
+vez de `todo`:
+
+| Paso | Qué hace |
 |---|---|
-| El paquete instala y al abrirlo no pasa nada | ¿Hay un **perfil iniciado**? Y mira el registro: el primer arranque sin datos no hace nada visible |
-| La activación falla con `0x8027025B` | Falta la dependencia de VCLibs, **o** el `.exe` se enlazó sin `/subsystem:windows,10.0` |
-| Arranca, splash, y se cierra sin registro | Los dos `indirect_dispatch` en el mismo enlazado (§6) |
-| 20 símbolos de ImGui sin resolver | Falta la segunda pasada de compilación (§6) |
-| «no carga SDL3» o un error de `MSVCP140.dll` | El `SDL3.dll` es el de escritorio (§4) |
-| `vcvarsall fallo`, o `'m' is not recognized` | Un `.cmd` guardado con saltos de línea de Unix. Tienen que ir en CRLF; el `.gitattributes` de este repositorio lo fija |
-| Falta una variable de entorno | El script dice cuál y para qué es (§1) |
+| `overlay` | Copia `runtime\`, `aurora-main\` y `projects\` a `D:\mkw\uwp\port` |
+| `parchar` | Aplica los parches a esa copia. Se puede pasar dos veces: lo que ya está no lo toca |
+| `compdb` | Saca la lista de órdenes del compilador de la compilación de PC |
+| `compilar` | Compila, contra las bibliotecas *store* de Windows |
+| `enlazar` | Enlaza un único `RetroRewind.exe` de unos 90 MB |
+| `empaquetar` | Arma y firma el `.msix`, de unos 50 MB |
+
+Si un archivo no compila, el motivo está en `D:\mkw\uwp\obj\informe.json`.
+
+## 8. Llevarlo a la consola
+
+La consola tiene que estar **encendida, con tu perfil iniciado** y sin ningún juego abierto.
+
+> **Dónde se escribe:** en la misma ventana de **PowerShell 7** del paso 5, en la carpeta de este
+> repositorio.
+
+```powershell
+tools\desplegar.ps1 -Paso todo -Host_ 192.168.0.10 -Build D:\mkw\uwp -Semilla
+```
+
+`192.168.0.10` es la dirección IP de tu consola, la del paso 3. Esa sola orden hace cinco cosas:
+
+| Paso | Qué hace |
+|---|---|
+| `instalar` | Instala el paquete |
+| `config` | Sube los ajustes, `package\Config.toml`. ⚠ Sin ellos, el juego se cierra en la pantalla de carga |
+| `disco` | Sube tu disco, 2,7 GB |
+| `mod` | Sube Retro Rewind, 2,1 GB |
+| `lanzar` | Abre el juego y deja una captura en `D:\mkw\uwp\capturas\` |
+
+La primera vez puede que el juego se abra en la consola unos segundos y se cierre antes de las subidas: es
+lo que hace que la consola cree su carpeta de datos.
+
+**El disco y el mod se comprueban al terminar**, archivo por archivo, y cada uno tiene que acabar con
+`COMPLETO`. Si la subida se corta, da otra vez la misma orden, con el nombre del paso en vez de `todo`: solo
+manda lo que no está.
+
+**`-Semilla` es solo para la primera vez en cada consola.** El primer paquete de una aplicación nueva va a
+una zona de 5 GB que suele estar llena, y la consola contesta «There is not enough space on the disk»
+aunque parezca vacía. La semilla es un paquete diminuto con el mismo nombre: entra primero, y el bueno
+entra después **como actualización**, que se guarda en otro sitio.
+
+**Para instalar una versión nueva**, sube el `Version` de `package\Package.appxmanifest`, vuelve a armarla
+(`empaquetar`) e instálala con `-Paso instalar`, sin `-Semilla`: la consola rechaza un paquete distinto con
+el mismo número. Tus partidas, el disco y el mod se conservan.
+
+## 9. Jugar
+
+A partir de ahí el juego se abre desde la consola, en **Mis juegos y aplicaciones**, como cualquier otro. **La
+primera vez va lento un rato**: está preparando unos 1.200 shaders, y el contador de arriba a la izquierda dice
+cuántos faltan. En una Series S tardó 80 segundos, a unos 25 cuadros por segundo; después subió a 60.
+
+Para cambiar los botones, la resolución, el volumen o el contador de FPS, edita `package\Config.toml` y
+súbelo: el menú de opciones del propio juego se abre con la tecla F10, y en la consola no hay teclado.
+
+> **Dónde se escribe:** en la misma ventana de **PowerShell 7** del paso 5, en la carpeta de este
+> repositorio.
+
+```powershell
+tools\desplegar.ps1 -Paso config -Host_ 192.168.0.10 -Build D:\mkw\uwp
+```
+
+⚠ **Si pulsas Home y abres otra cosa, al volver el juego empieza de nuevo.** Tu partida guardada se
+conserva: lo que se pierde es la carrera que estabas jugando.
+
+## 10. El Mario Kart Wii original
+
+De la misma compilación sale también. Es otra aplicación, con sus propias partidas y su propia copia del
+disco, así que necesita otros 3 GB en la consola. Di qué juego quieres y repite los dos últimos pasos de la
+compilación:
+
+> **Dónde se escribe:** en la misma ventana de **PowerShell 7** del paso 5, en la carpeta de este
+> repositorio.
+
+```powershell
+$env:MKW_PRODUCTO = 'base'
+tools\compilar.ps1 enlazar -Build D:\mkw\uwp
+tools\compilar.ps1 empaquetar -Build D:\mkw\uwp
+tools\desplegar.ps1 -Paso todo -Host_ 192.168.0.10 -Build D:\mkw\uwp -Semilla
+```
+
+Para volver a Retro Rewind, `$env:MKW_PRODUCTO = 'retro'`.
+
+⚠ **La primera vez que lo abras puede cerrarse solo** mientras prepara sus shaders: se queda sin memoria.
+Ábrelo otra vez; desde la segunda no ha pasado. Cada vez que se cierra así deja hasta 160 MB en
+`\LocalState\WiiCompiled\Logs`. Puedes borrarlos desde la página del portal, que se abre escribiendo su dirección en
+el navegador: están en **File explorer**, dentro de *LocalAppData* y del nombre del paquete.
+
+## 11. Si algo falla
+
+| Qué se ve | Qué es |
+|---|---|
+| `esperado 1, hay 0` al parchar | No es Wiicompiled 0.2.31 |
+| `falta la variable de entorno…` | Una ventana nueva: repite el último bloque del paso 5 |
+| `tenía que quedar un solo indirect_dispatch` | Wiicompiled se instaló sin Retro Rewind: repite el paso 2 |
+| «There is not enough space on the disk» | La primera instalación en esa consola, sin `-Semilla`. O esos 30 GB están llenos de verdad: en **Dev Home** puedes quitar lo que ya no uses |
+| La pantalla de carga, y se cierra | Faltan los ajustes (`-Paso config`) o el disco no está completo (`-Paso disco`) |
+| Se instala, pero no se abre | No hay ningún perfil iniciado en la consola |
+
+Y esto baja el registro del juego, `uwp-console.txt`, a la carpeta en la que estás. Dice hasta dónde llegó el juego, y
+al volver a abrirlo se borra de la consola:
+
+> **Dónde se escribe:** en la misma ventana de **PowerShell 7** del paso 5, en la carpeta de este
+> repositorio.
+
+```powershell
+$p = tools\paquete.ps1
+tools\xbox-portal.ps1 descargar -Host_ 192.168.0.10 -Pfn $p.Pfn -Ruta '\LocalState\WiiCompiled\Logs' -Nombre uwp-console.txt
+```
+
+## 12. Quitarlo
+
+En la consola, desinstálalo desde **Mis juegos y aplicaciones** o desde **Dev Home**, como cualquier otro.
+⚠ Con él se van el disco, el mod **y tus partidas**. En el PC, borra `D:\mkw`, los dos accesos directos del
+paso 2 y, si no vas a firmar nada más con él, el certificado del paso 4.

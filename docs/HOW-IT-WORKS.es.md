@@ -1,105 +1,182 @@
-# Cómo funciona, y por qué cada cosa está ahí
+# Cómo funciona el port, y qué hubo que resolver
 
 *(English: [HOW-IT-WORKS.md](HOW-IT-WORKS.md))*
 
-## De dónde sale
+Wiicompiled recompila el código PowerPC de tu disco de *Mario Kart Wii* a C++ nativo. Retro Rewind entra en
+esa recompilación por un solo archivo, su `Binaries\Code.pul`; sus pistas, personajes, menús y traducciones se
+leen de su carpeta cada vez que el juego arranca. Lo que sale es un programa de escritorio de Windows.
 
-**Wiicompiled no emula: recompila.** De tu disco de *Mario Kart Wii* saca un ejecutable nativo de
-Windows, y para dar el papel del hardware de la Wii usa [Aurora](https://github.com/encounter/aurora)
-—la capa de GX, mando, tarjeta de memoria y ventana, sobre WebGPU (Dawn) y SDL3—.
+Una Xbox en modo desarrollador no ejecuta eso: ejecuta **paquetes UWP dentro de un App Container**, un espacio
+cerrado donde buena parte de Win32 no existe. Así que el port no es una reescritura. Son **37 parches en 17
+archivos**, una entrada UWP y una compilación que usa clang con el ABI de MSVC en vez de las herramientas
+normales de escritorio.
 
-Retro Rewind entra en esa recompilación por **un solo archivo**, su `Code.pul`; las pistas, los
-menús y las traducciones se leen **en vivo al arrancar** desde su carpeta. Por eso el mod se cambia
-sin recompilar nada, y por eso aquí hay un solo port que vale para los dos productos.
+## Su forma
 
-Lo que este repositorio añade es la mitad de UWP: que todo eso quepa dentro de un App Container.
-
-## Las dos trampas que costaron el port
-
-### `0x8027025B`, y la versión del subsistema
-
-La activación de un paquete puede fallar con `0x8027025B` **sin una palabra más**. Hay dos causas, y
-conviene tener las dos en la cabeza porque el mensaje es el mismo:
-
-1. **Falta la dependencia de VCLibs** en el manifiesto. Meter las DLL dentro del paquete no la
-   sustituye.
-2. **La cabecera PE dice que el subsistema es 6.0.** `lld` lo pone así por defecto, y un App
-   Container exige **6.2 o más**. El arreglo es `/subsystem:windows,10.0` en el enlazado — una
-   opción, y dos días de buscar.
-
-### Dos productos, dos `indirect_dispatch`
-
-La compilación deja en **la misma carpeta** los objetos del juego base y los de Retro Rewind:
-comparten el runtime, Aurora, las librerías y los shards comunes, y solo se diferencian en tres
-grupos. Entre esos grupos hay, por producto, un objeto `indirect_dispatch` **cuyo nombre lleva un
-hash**, así que no salta a la vista.
-
-Enlazar los dos **no da error**: los símbolos no chocan. Lo que pasa es que el juego arranca, pinta
-el splash de UWP y se cierra **sin escribir ni una línea de registro**. Eso costó la primera tanda
-entera.
-
-De ahí el último argumento de `tools/enlazar.cmd`, y de ahí que las listas de lo que se aparta salgan
-de la **orden de enlazado real del build de PC** (`build.ninja`), que es la única fuente fiable de
-qué objeto pertenece a qué producto.
-
-## Las otras tres del enlazado y la compilación
-
-- **La compilación va en dos pasadas.** La segunda (`--solo=deps`) aporta ImGui; sin ella quedan 20
-  símbolos de ImGui sin resolver.
-- **El `SDL3.dll` del bundle principal es de escritorio**: importa `MSVCP140.dll` sin `_APP`, y un
-  App Container no lo carga. El SDL3 de UWP va en su propia carpeta, y el enlazado toma `SDL3.lib`
-  de ahí.
-- **Aurora y las dependencias van en archivos estáticos**, como en el build de PC, en vez de objeto
-  a objeto: así el enlazador toma solo lo que el runtime usa. Los módulos `dvd` y `gd` de Aurora, por
-  ejemplo, reclaman símbolos que en PC nunca se enlazan.
-
-## Lo primero de todo: poder ver algo
-
-**En UWP no hay consola**, y ahí es donde el runtime escribe sus errores. Mientras eso no se
-arreglara, todos los fallos de arriba eran «arranca y se cierra».
-
-El cambio es redirigir `stdout` y `stderr` a un archivo del `LocalState`
-(`WiiCompiled\Logs\uwp-console.txt`), sin búfer. Es el primero que hay que hacer y el que convierte
-el resto del trabajo en algo medible.
-
-## Los doce cambios del runtime de Wiicompiled
-
-Aquí no van como parche: Wiicompiled no publica licencia propia, así que este repositorio **no
-copia ni una línea de su código** ([`NOTICE.es.md`](../NOTICE.es.md)). Lo que sigue es la
-descripción de qué hay que cambiar y por qué, archivo por archivo. Son 29 cambios en 10 archivos,
-agrupados por el problema que resuelven; todos van detrás de `MKW_UWP`, de modo que el mismo árbol
-siga compilando para PC.
-
-| Archivo | Qué pasa, y qué hace el cambio |
+| | |
 |---|---|
-| `include/runtime_config.h` | Pide la carpeta de datos del usuario con `SHGetKnownFolderPath`, que **en UWP no existe**. En su lugar devuelve la carpeta de datos de la aplicación |
-| `src/platform/host_platform.cpp` (2) | Es quien resuelve esa carpeta: dentro de un App Container la única escribible **y visible por el Device Portal** es el `LocalState` del paquete, que se obtiene con `SDL_GetPrefPath`. Hay que incluir las cabeceras de SDL para eso |
-| `src/main.cpp` (14) | El grueso. El punto de entrada pasa a ser el de WinRT (un `uwp_main.cpp` propio, que es el que SDL3 arranca); fuera la consola y las tuberías —la CRT de UWP no expone `_pipe()`—; fuera los `MessageBox` de error, que en una consola nadie ve; fuera `DbgHelp`; y el registro al archivo del `LocalState`. Además, `SDL_Init` se pide **sin háptica**, que ese SDL no trae |
-| `src/host_context.cpp` (2) | Las fibras: en la familia UWP la variante que existe es la **`Ex`** (`CreateFiberEx`, `ConvertThreadToFiberEx`), no la de siempre |
-| `src/guest_flat_memory.cpp` | El SDK **no declara** los manejadores vectoriales de excepciones para la familia de aplicaciones, aunque `kernel32` sí los exporta: hay que declararlos a mano. Sin ellos no hay forma de atrapar los accesos a la memoria del invitado |
-| `src/memory.cpp` | Lo mismo, del lado del mapa de memoria |
-| `src/host_cpu_baseline.cpp` (4) | La comprobación del procesador y del entorno que hace el arranque, con llamadas que en UWP no están disponibles |
-| `src/hle/net/network_ssl.cpp` | La capa de red usa **Schannel**, que un App Container no tiene: se sustituye por stubs. El juego no usa internet en local |
-| `src/discord_presence.cpp` | Habla por una **tubería con nombre**, y eso no existe dentro de un App Container: fuera |
-| `third_party/cryptopp/zdeflate.cpp` (2) | Usa `stdext`, una extensión de MSVC que **clang no tiene**, y aquí se compila con clang |
+| Compilador | El clang de llvm-mingw que trae Wiicompiled, `--target=x86_64-pc-windows-msvc`, con `-DWINAPI_FAMILY=WINAPI_FAMILY_APP`, dentro de `vcvarsall x64 store` |
+| Enlazador | `ld.lld -flavor link /appcontainer /subsystem:windows,10.0` |
+| Gráficos | Aurora sobre Dawn (WebGPU) y Direct3D 12, de `XboxEmulationHub/uwp-dep`, rama `dusklight` |
+| Entrada | `src/uwp_main.cpp`: `SDL_RunApp` → el `RuntimeMain` del runtime |
+| Resultado | 773 archivos compilados, y un solo `.exe` con el juego dentro: 90 MB en Retro Rewind y 81 MB en el original |
 
-## Aurora, que sí va aquí
+Todo lo del runtime queda bajo `MKW_UWP` y todo lo de Aurora bajo `AURORA_WINDOWS_STORE`, así que el árbol
+parcheado sigue compilando para el PC. La excepción es el arreglo de la sección 8, que allí vale igual.
 
-Dos piezas, porque se hicieron en dos momentos:
+Los parches están en `tools/parchar_uwp.py`, por parejas de texto viejo y texto nuevo. Cada uno dice cuántas
+veces espera encontrar el viejo, y si no cuadra se detiene: con otra versión de Wiicompiled es lo que va a pasar.
 
-- **`patches/aurora-uwp.patch`** (22 archivos): el CMake, el proveedor de Dawn, el de SDL3, el de
-  `nod`, la copia de las DLL, la capa de GX y las rutas de tarjeta. Es lo que hace que Aurora
-  *compile* para `WindowsStore`.
-- **`tools/parche-aurora.py`** (7 cambios): lo que hizo falta para que *arrancara*. El más
-  interesante es la superficie de dibujo — **la ventana de SDL3 en UWP es una `CoreWindow`, y Dawn
-  (D3D12) la acepta directamente**, así que no hay que inventar nada: solo pasársela. Los otros son
-  la entrada y el registro sin consola.
+## 1. El disco se indexa con cero archivos
 
-Los dos van detrás de `AURORA_WINDOWS_STORE`.
+El runtime recorre la carpeta del disco y hace su índice con `std::filesystem::relative()`. Esa función le pide
+al sistema de archivos el nombre real de las dos rutas, y el App Container de la consola se niega a darlo:
+devolvía un error **con cada archivo**, así que el índice quedaba vacío y el juego se cerraba en la primera
+pantalla. El parche, en `hle/storage/dvd.cpp`, saca la ruta relativa solo del texto, sin tocar el disco:
 
-## Lo que no está resuelto
+```cpp
+#if defined(MKW_UWP)
+        const fs::path relative = entry.path().lexically_relative(root);
+        if (relative.empty()) {
+            return;
+        }
+#else
+```
 
-- **La suspensión del modo desarrollador**: al volver de Home, el juego empieza de nuevo. Resolverlo
-  exige guardar y restaurar el estado entero, y eso aquí no está.
-- El rendimiento medido es **58 FPS** en la Xbox Series X, contra 60 en PC. No se ha perseguido la
-  diferencia.
+Para encontrarlo, la entrada escribe `LocalState\WiiCompiled\uwp-sonda.txt` cada vez que arranca: si la carpeta
+del disco existe, qué tiene dentro y cuántas entradas son. Si el juego se cierra en la pantalla de carga, es lo
+primero que hay que leer.
+
+## 2. Win32 que no existe en la familia APP
+
+| Dónde | Qué pasa, y qué se hace |
+|---|---|
+| `runtime_config.h`, `platform/host_platform.cpp` | `SHGetKnownFolderPath` no existe. La única carpeta donde se puede escribir, y que enseña el Device Portal, es el `LocalState` del paquete: la da `SDL_GetPrefPath` |
+| `host_context.cpp` | Los hilos del juego son fibras. `CreateFiber` y `ConvertThreadToFiber` no existen, pero sus variantes `Ex` sí |
+| `guest_flat_memory.cpp`, `main.cpp` | El SDK **no declara** los manejadores vectoriales de excepciones para esta familia, pero `kernel32` los exporta y el App Container los permite: se declaran a mano. Sin ellos no hay forma de atrapar los accesos del juego a su propia memoria |
+| `main.cpp`, `host_cpu_baseline.cpp`, el `logging.cpp` de Aurora | `MessageBoxA`: fuera. Lo que diría va al registro |
+| `main.cpp`, `memory.cpp` | `DbgHelp`, `CaptureStackBackTrace`, `timeBeginPeriod` y `SetErrorMode`: fuera |
+| `hle/net/network_ssl.cpp` | Schannel no existe. El runtime ya traía unas funciones vacías para los sistemas que no lo tienen, y se usan esas. **Por eso no hay juego en línea** |
+| `discord_presence.cpp` | Habla por una tubería con nombre, y en un App Container no hay |
+| `third_party/cryptopp/zdeflate.cpp` | Pide una función de la biblioteca de MSVC que Visual Studio 2022 ya no trae |
+| `BackendBinding.cpp`, de Aurora | La ventana es una `CoreWindow`, no un `HWND`. Dawn la acepta tal cual |
+| `window.cpp` e `input.cpp`, de Aurora | No hay procedimiento de ventana que interceptar, y SDL arranca sin vibración avanzada (*haptics*), que esta versión no lleva |
+
+## 3. Lo primero de todo: poder ver algo
+
+En UWP no hay consola de texto, y es ahí donde el runtime escribe sus errores. Mientras eso no se arregló, todos
+los fallos se veían igual: «se abre y se cierra». Ahora `stdout` y `stderr` van a
+`LocalState\WiiCompiled\Logs\uwp-console.txt`, que se puede bajar desde el PC. Lo que pasa antes de que exista
+ese archivo va a `mkw-uwp-traza.txt`, en la carpeta temporal del paquete.
+
+## 4. Una compilación, dos juegos
+
+Wiicompiled compila a la vez el juego original y Retro Rewind, y deja los objetos de los dos **en la misma
+carpeta**. Comparten el runtime, Aurora, las bibliotecas y casi todo el código traducido, y cada uno tiene unos
+pocos grupos suyos:
+
+| Solo en Retro Rewind | Solo en el original |
+|---|---|
+| `shards_retro_mod_` | — |
+| `shards_retro_portable_sensitive_` | `shards_base_portable_sensitive_` |
+| `shards_retro_rewind_registration_` | `shards_base_registration_` |
+| `shards_retro_rewind_dispatch_` | `shards_base_dispatch_` |
+| `_product_retro_rewind_product.cpp` | `_product_base_product.cpp` |
+| `_mod_data_patches` | — |
+
+Cada ejecutable tiene que apartar los del otro, y **si no lo hace, el enlazador no se queja**. Con los dos
+`dispatch`, el juego se abre, enseña la pantalla de carga y se cierra sin escribir ni una línea. Con
+`_mod_data_patches` en el original, se cierra con `InvokeIndirectCpu: target 0x81805334 not translated`. Por eso
+`enlazar_uwp.py` comprueba que quede exactamente un `indirect_dispatch`. Los nombres salen de la orden de
+enlazado real de la compilación de PC, en `build.ninja`.
+
+Aurora y las bibliotecas van en archivos estáticos, como en la compilación de PC, y no objeto por objeto: así el
+enlazador toma solo lo que el runtime usa. Algunos módulos de Aurora piden símbolos que nadie tiene.
+
+## 5. `0x8027025B`, y ni una palabra más
+
+Es lo que contesta la consola cuando una aplicación no arranca. Aquí hubo dos causas:
+
+1. **La cabecera del ejecutable dice que es para Windows 6.0.** Es lo que escribe `lld` por defecto, y un App
+   Container exige 6.2 o más. Se arregla con `/subsystem:windows,10.0` al enlazar.
+2. **Falta la biblioteca de C++.** El manifiesto pide las VCLibs de Microsoft, y meter sus DLL en el paquete no
+   las sustituye. `desplegar.ps1` las manda junto con el juego.
+
+## 6. La primera instalación no cabe
+
+El primer paquete de una **familia** va a `D:\DevelopmentFiles`, unos 5 GB casi siempre llenos, y el portal
+contesta «There is not enough space on the disk» aunque la consola parezca vacía.
+
+Se rodea con la **semilla**: un paquete mínimo con la misma identidad, en la versión 0.1.0.0
+(`src/semilla.cpp` es un programa que no hace nada). Entra primero, y el bueno entra después **como
+actualización**, que se guarda en otro sitio. La arma y la firma `tools/semilla.ps1`.
+
+## 7. El portal: los ZIP grandes, y los archivos que ya están
+
+`subir_carpeta.ps1` manda los archivos en ZIP que la consola extrae. A partir de cierto tamaño deja de hacerlo:
+contesta `InternalServerError`, sin explicación, y no deja nada en la consola. Ese tamaño no es fijo: un día
+falló uno de 150 MB, y otro entraron de hasta 360. Los lotes se cortan en 100 MB, y un archivo que por sí solo
+pase de ahí se sube sin extraer.
+
+**Al extraer un ZIP, no sobrescribe.** Si un archivo ya estaba, el portal se queda con los dos: `main.dol` y
+`main_0.dol`. (Uno que se sube suelto sí sustituye al viejo.) Por eso el guion mira qué hay ya en la consola,
+manda solo lo que falta y quita las copias repetidas.
+
+Y contesta `OK` a cada lote, pero no puede decir qué es lo que nunca se envió: si el almacenamiento se llena a
+medias, el juego arranca igual y falla más tarde, en la pista que no está. `auditar_carpeta.ps1` vuelve a leer el
+destino y lo compara con el origen, nombre y tamaño, archivo por archivo. **Una subida está hecha cuando eso dice
+`COMPLETO`.**
+
+Y un límite que es fácil confundir con esos: el almacenamiento de las aplicaciones en modo desarrollador es una
+**partición fija de unos 30 GB** para todas juntas, y no tiene nada que ver con el de los juegos.
+
+## 8. El congelamiento: dos hilos que se esperan el uno al otro
+
+Hasta el paquete 0.1.0.0, hacer una captura de pantalla en plena carrera podía parar el juego del todo: la imagen
+se quedaba quieta y solo quedaba cerrarlo desde la consola. La culpa no era de la captura: solo hacía probable
+algo que ya estaba ahí.
+
+| Hilo | Qué tiene cogido | Qué espera |
+|---|---|---|
+| El que **muestra** la imagen: `Queue::Submit` | El cerrojo de Dawn | A que el otro termine de entregar respuestas |
+| El que **dibuja**: `ProcessEvents` → … → `Unmap` | La entrega de respuestas, a medias | El cerrojo de Dawn |
+
+Una «respuesta» es el aviso de Dawn de que ya está lista una copia de la pantalla, o de su profundidad, que el
+juego quiere en su propia memoria. Aurora la pedía con `CallbackMode::AllowSpontaneous`, «avísame cuando
+quieras», y Dawn avisa desde dentro de su propio recuento de trabajos terminados, que es también lo que `Submit`
+espera con el cerrojo ya cogido. Si los dos coinciden, ninguno vuelve a moverse. Una captura detiene los gráficos
+un instante; al reanudarse, los dos hilos salen a la vez y se encuentran justo ahí.
+
+**El arreglo es una palabra en dos sitios**, `efb_ram_copy.cpp` y `depth_peek.cpp`: `AllowProcessEvents` en vez
+de `AllowSpontaneous`. Ahora la respuesta la recoge el hilo que dibuja, cuando él la pide y sin ningún cerrojo de
+Dawn cogido.
+
+Con una captura detrás de otra, en plena carrera en una Series X:
+
+| | Sin el arreglo | Con él |
+|---|---|---|
+| El juego original | Se paró a la 3.ª | 70 en 38 segundos y 48 en 30, sin pararse |
+| Retro Rewind | No se le vio pararse, pero lleva el mismo código | 61 en 34 segundos, sin pararse |
+
+En una Series S, con el arreglo: 60 en 49 segundos en el juego original, entre la introducción y las carreras de
+demostración, sin pararse.
+
+## 9. Los shaders
+
+La Wii no tiene shaders: tiene un circuito fijo que se configura con registros. Aurora traduce cada combinación
+que usa el juego, y Dawn la compila para la gráfica de la consola. El paquete lleva `initial_pipeline_cache.db`,
+la lista de combinaciones que Wiicompiled trae para este juego, y la primera vez la consola las prepara todas de
+fondo: 1.199, de 70 a 80 segundos en una Series S. Mientras tanto bajan los FPS, y si hace falta una que aún no
+está, ese dibujo se salta en vez de parar la imagen.
+
+Lo que va preparando se queda en `LocalState\WiiCompiled\Cache`, y las veces siguientes solo tiene que cargarlo.
+
+## 10. Lo que no está resuelto
+
+- **Al volver de Home, el juego empieza de nuevo.** En modo desarrollador, la consola cierra la aplicación poco
+  después de salir de ella. Evitarlo sería guardar y recuperar el estado entero del juego. La partida guardada no
+  se pierde: solo la carrera que estabas jugando.
+- **El juego original puede cerrarse la primera vez que se abre**, mientras prepara sus shaders: el registro
+  termina con `E_OUTOFMEMORY`. Pasó en las dos consolas, aunque no siempre, y desde la segunda vez no volvió a pasar.
+  Retro Rewind tiene el mismo código y no se le vio hacerlo.
+- **No hay juego en línea** (sección 2).

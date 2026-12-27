@@ -1,16 +1,29 @@
-# WiiCompiled — configuración para la Xbox Series X (UWP).
-# Va en LocalState\WiiCompiled\Config.toml del paquete. Las rutas relativas se resuelven
-# respecto a esta carpeta, así que ../GameAssets/DATA = LocalState\GameAssets\DATA.
+# Mario Kart Wii y Retro Rewind (Wiicompiled): ajustes para la Xbox (UWP).
+#
+# Va en \LocalState\WiiCompiled\Config.toml del paquete, y lo sube tools\desplegar.ps1 -Paso config.
+# Las rutas relativas parten de esa carpeta: ../GameAssets/DATA es \LocalState\GameAssets\DATA.
+#
+# ⚠ Sin este archivo, el juego enseña la pantalla de carga y se cierra: no sabe dónde está el disco.
 
 [paths]
 dvd_root = "../GameAssets/DATA"
+# Solo lo usa Retro Rewind; en el Mario Kart Wii original no estorba.
+retro_rewind_root = "../RetroRewind6"
 
 [video]
+# La resolución interna. 0 es la de la pantalla, que en las dos consolas donde se probó fue 1920x1080.
 resolution_multiplier = 0
+# El contador de fotogramas por segundo, arriba a la derecha.
+show_fps = true
 
-# Mapeo de botones tal cual se usaba en la PC (UserData\Config.toml del 2026-09-09).
-# Los nombres son los genéricos de SDL (south = A, east = B, west = X, north = Y),
-# así que con el mando de Xbox se aplican sin cambios.
+[audio]
+# De 0.0 a 1.0.
+volume = 1.0
+
+# El juego cree que tiene un mando de GameCube. A la izquierda, sus botones; a la derecha, los del mando de
+# Xbox, con los nombres genéricos de SDL: south es A, east es B, west es X y north es Y.
+# Para cambiar algo, edita este archivo y vuelve a subirlo: el menú de opciones del juego se abre con la
+# tecla F10, y en la consola no hay teclado.
 [controller]
 a = "south"
 b = "east"
@@ -24,7 +37,6 @@ up = "dpad_up,left_shoulder"
 down = "dpad_down"
 left = "dpad_left"
 right = "dpad_right"
+# El gatillo L de GameCube es el derecho de Xbox, para el mando 1 y para el 2.
 expr_1_triggers_l = "`Trigger R` > 0.2"
-
-[audio]
-volume = 0.06
+expr_2_triggers_l = "`Trigger R` > 0.2"

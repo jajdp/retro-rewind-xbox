@@ -1,52 +1,53 @@
-"""Fase 0 del lane Xbox de Mario Kart Wii: compile-check del árbol de Wiicompiled
-con el ABI de MSVC (--target=x86_64-pc-windows-msvc) y las cabeceras de Windows en
-modo UWP (WINAPI_FAMILY_APP), usando el clang 22 de llvm-mingw como compilador.
+"""Compila el árbol de WiiCompiled para UWP: con el ABI de MSVC (--target=x86_64-pc-windows-msvc) y las
+cabeceras de Windows en modo tienda (WINAPI_FAMILY_APP), usando el clang de llvm-mingw.
 
-Toma las órdenes reales de la base de compilación mingw (compile_commands.json que
-sale de `ninja -t compdb` en Install\\BuildWorkspace\\native-build), sustituye el
-compilador y el target, quita lo que es exclusivo de esa base (PCH, dependencias .d)
-y compila cada unidad por separado a un objeto en una carpeta temporal.
+Toma las órdenes reales de la compilación de PC (el compile_commands.json que sale de
+`ninja -t compdb` en BuildWorkspace\\native-build), sustituye el compilador y el target, quita lo
+que es exclusivo de esa compilación (PCH, dependencias .d) y compila cada unidad por separado a un
+objeto en <carpeta_salida>. Ahí deja también informe.json, con el error de cada una que falle.
 
 Hay que lanzarlo desde un entorno con INCLUDE y LIB del toolchain «store» de
 Visual Studio (vcvarsall.bat x64 store): ver lanzar.cmd.
 
-Uso:  python compile_check.py <compdb.json> <carpeta_salida> [--jobs N] [--solo runtime,generated,aurora]
+Uso:  python compile_check.py <compdb.json> <carpeta_salida> [--jobs N] [--overlay=<carpeta port>]
+                              [--solo=runtime,aurora,generated,third_party,deps]
+                              [--archivos=vi.cpp,aurora.cpp]
+
+`--archivos=` recompila solo los que se llamen así (para probar un cambio en segundos). Ojo: no
+mira dependencias, así que tras tocar una cabecera hay que recompilar el grupo entero.
 """
 import collections
 import concurrent.futures
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
-# Las tres rutas que esto necesita vienen por variable de entorno, porque los .cmd de la tuberia
-# se llaman en cadena y asi se ponen una sola vez (docs/INSTALL.es.md §2):
-#
-#   MKW_TOOLKIT   el llvm-mingw que trae Wiicompiled (clang y ld.lld con el ABI de MSVC)
-#   MKW_UWP_DEP   el bundle de dependencias de UWP, carpeta x64 (Dawn, nod, libuwp, libpng, zlib)
-#   MKW_UWP_SDL   el SDL3 para UWP, carpeta x64 (va aparte: ver docs/HOW-IT-WORKS.es.md)
-#
-# Hay una cuarta, MKW_BUILDWORKSPACE, que normalmente NO hay que poner: la carpeta
-# `Install\BuildWorkspace` se deduce de las rutas del compile_commands.json que se pasa como
-# argumento. Solo se usa con `--overlay=`, y solo hace falta declararla si esa deduccion falla.
+# Con la salida a un archivo, Windows usa su página de códigos y un simple aviso con «⚠» corta el guion.
+for _salida in (sys.stdout, sys.stderr):
+    _salida.reconfigure(encoding="utf-8", errors="replace")
+
+# --- Configuracion del entorno ------------------------------------------------------------
+# Las rutas del arbol de trabajo NO van aqui escritas: cada quien tiene la suya. Se leen de
+# variables de entorno, que se ponen una vez por sesion (docs/INSTALL.md, §5).
 
 
-def _entorno(nombre, que):
-    """La ruta que dice la variable de entorno `nombre`, o un error que explica cual falta."""
-    import os
-    v = os.environ.get(nombre)
-    if not v:
-        raise SystemExit('falta la variable de entorno %s (%s). docs/INSTALL.es.md §2.'
-                         % (nombre, que))
-    p = Path(v)
-    if not p.exists():
-        raise SystemExit('%s apunta a algo que no existe: %s' % (nombre, p))
-    return p
+def _ruta(variable: str, para_que: str) -> Path:
+    valor = os.environ.get(variable)
+    if not valor:
+        raise SystemExit(
+            f"Falta la variable de entorno {variable} ({para_que}).\n"
+            f"  PowerShell:  $env:{variable} = 'D:\\ruta\\que\\sea'\n"
+            f"  cmd:         set {variable}=D:\\ruta\\que\\sea")
+    return Path(valor)
+# ------------------------------------------------------------------------------------------
 
-TOOLKIT = _entorno('MKW_TOOLKIT', 'el llvm-mingw de Wiicompiled')
+TOOLKIT = _ruta("MKW_INSTALL", "la carpeta Install de Wiicompiled") / "Toolkit" / "llvm-mingw" / "bin"
 CLANG = TOOLKIT / "clang.exe"
 TARGET = "x86_64-pc-windows-msvc"
 EXTRA = [
@@ -67,7 +68,7 @@ QUITAR_CON_ARG = {"-MT", "-MF", "-o"}
 QUITAR = {"-MD", "-c", "-Winvalid-pch", "-pipe"}
 
 
-UWP_DEP_INCLUDE = _entorno('MKW_UWP_DEP', 'el bundle de dependencias de UWP')
+UWP_DEP_INCLUDE = _ruta("MKW_UWP_DEP", "XboxEmulationHub/uwp-dep, rama dusklight") / "x64" / "include"
 COPIAS_PCH = {}
 
 
@@ -75,7 +76,8 @@ def copia_sin_pch(ruta: str) -> str:
     """Copia la cabecera del PCH a la carpeta temporal (sin el .pch al lado)."""
     if ruta in COPIAS_PCH:
         return COPIAS_PCH[ruta]
-    destino = Path(os.environ.get("TEMP", ".")) / "fase0-pch" / (str(abs(hash(ruta))) + "_" + Path(ruta).name)
+    propio = hashlib.md5(ruta.encode()).hexdigest()[:12] + "_" + Path(ruta).name
+    destino = Path(tempfile.gettempdir()) / "mkw-uwp-pch" / propio
     destino.parent.mkdir(parents=True, exist_ok=True)
     contenido = Path(ruta).read_text(encoding="utf-8", errors="replace")
     # La cabecera del PCH incluye por ruta ABSOLUTA las cabeceras de la base mingw: con el
@@ -166,28 +168,8 @@ def expandir_unity(entrada, flags):
     return trabajos
 
 
-# La carpeta `Install\BuildWorkspace` de Wiicompiled. No se escribe a mano: se **deduce** del
-# compile_commands.json que se pasa como argumento, que trae las rutas absolutas del árbol de
-# quien compila. `MKW_BUILDWORKSPACE` la impone si hiciera falta. Solo se usa con `--overlay=`.
-BUILDWORKSPACE = None
+BUILDWORKSPACE = ""  # la carpeta BuildWorkspace de Wiicompiled: sale de la propia lista de órdenes
 OVERLAY = None  # carpeta con copias parcheadas de runtime/, aurora-main/ y projects/ (opción --overlay=)
-
-
-def deducir_buildworkspace(entradas):
-    """La carpeta BuildWorkspace, de la variable de entorno o del propio compile_commands."""
-    impuesta = os.environ.get("MKW_BUILDWORKSPACE")
-    if impuesta:
-        return impuesta.replace("\\", "/").rstrip("/")
-    marca = "/install/buildworkspace"
-    for e in entradas:
-        for valor in (e.get("directory", ""), e.get("file", "")):
-            v = valor.replace("\\", "/")
-            i = v.lower().find(marca)
-            if i != -1:
-                return v[:i + len(marca)]
-    raise SystemExit(
-        "no encuentro la carpeta Install\\BuildWorkspace en las rutas del compile_commands.json.\n"
-        "Pon MKW_BUILDWORKSPACE apuntando a ella (docs/INSTALL.es.md §2) y vuelve a lanzarlo.")
 
 
 def con_overlay(texto: str) -> str:
@@ -196,7 +178,7 @@ def con_overlay(texto: str) -> str:
         return texto
     t = texto.replace("\\", "/")
     for sub in ("runtime", "aurora-main", "projects"):
-        t = t.replace(f"{BUILDWORKSPACE}/{sub}", f"{OVERLAY}/{sub}")
+        t = re.sub(re.escape(f"{BUILDWORKSPACE}/{sub}"), lambda _: f"{OVERLAY}/{sub}", t, flags=re.I)
     return t
 
 
@@ -269,11 +251,9 @@ def main():
             EXTRA.append("-DMKW_UWP=1")
             EXTRA.append("-DAURORA_WINDOWS_STORE=1")
     salida.mkdir(parents=True, exist_ok=True)
-    entradas = json.load(open(compdb, encoding="utf-8"))
-    if OVERLAY:
-        global BUILDWORKSPACE
-        BUILDWORKSPACE = deducir_buildworkspace(entradas)
-        print(f"BuildWorkspace: {BUILDWORKSPACE}")
+    entradas = [e for e in json.load(open(compdb, encoding="utf-8-sig")) if e["command"]]
+    global BUILDWORKSPACE
+    BUILDWORKSPACE = str(Path(entradas[0]["directory"]).parent).replace("\\", "/")
 
     trabajos = []
     for e in entradas:
@@ -295,7 +275,8 @@ def main():
                 continue
             # tracy (perfilador) llama a GetUserNameExA, que no existe en la familia UWP, y no
             # se usa sin TRACY_ENABLE: fuera. Si el enlace lo reclama, se revisa.
-            if any(x in f for x in ("/dependencies/sdl/", "/sdl-build/", "/png-build/", "/zlib-build/", "/libusb", "/tracy/")):
+            if any(x in f for x in ("/dependencies/sdl/", "/sdl-build/", "/dependencies/png/", "/png-build/",
+                                    "/dependencies/zlib/", "/zlib-build/", "/libusb", "/tracy/")):
                 continue
             if f.endswith("cmake_pch.hxx.cxx"):
                 continue  # generadores de PCH de la base mingw: no son código
@@ -317,6 +298,13 @@ def main():
             if fuente.replace("\\", "/").endswith("runtime/src/main.cpp"):
                 trabajos.append((f"{BUILDWORKSPACE}/runtime/src/uwp_main.cpp", fl))
                 break
+    nombres = [x for a in sys.argv[1:] if a.startswith("--archivos=") for x in a.split("=", 1)[1].split(",") if x]
+    if nombres:
+        trabajos = [t for t in trabajos if t[0].replace("\\", "/").rsplit("/", 1)[-1] in nombres]
+        faltan = set(nombres) - {t[0].replace("\\", "/").rsplit("/", 1)[-1] for t in trabajos}
+        if faltan:
+            print("no están en la base de compilación: " + ", ".join(sorted(faltan)))
+            return 2
     print(f"unidades a compilar: {len(trabajos)}  (jobs={jobs_n})")
     por_grupo = collections.Counter(grupo(t[0]) for t in trabajos)
     print("  " + "  ".join(f"{k}={v}" for k, v in por_grupo.items()))
@@ -361,10 +349,11 @@ def main():
     for g, s in resumen.items():
         print(f"  {g:12s} total={s['total']:4d}  ok={s['ok']:4d}  fail={s['fail']:4d}")
     print(f"  duración {informe['duracion_s']} s")
-    print("=== errores más frecuentes ===")
-    for h in informe["histograma_errores"][:25]:
-        print(f"  {h['veces']:4d}  {h['mensaje']}   [{h['ejemplo']}]")
-    return 0
+    if informe["histograma_errores"]:
+        print("=== errores más frecuentes ===")
+        for h in informe["histograma_errores"][:25]:
+            print(f"  {h['veces']:4d}  {h['mensaje']}   [{h['ejemplo']}]")
+    return 1 if any(r["rc"] for r in resultados) else 0
 
 
 if __name__ == "__main__":

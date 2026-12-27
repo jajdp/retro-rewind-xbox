@@ -18,30 +18,57 @@ Ni imagen del disco. Ni datos del juego o del mod: ni `Code.pul`, ni pistas, ni 
 ejecutable compilado. Ni `.msix`. Ni partidas. Ni mosaicos del paquete (`package/Assets/` está
 vacía, y [`docs/ASSETS.es.md`](docs/ASSETS.es.md) te pide los tuyos).
 
-**Ni ninguna de las bibliotecas de UWP**: Dawn, SDL3, `nod`, `libuwp`, libpng y zlib son binarios de
-otros. La guía dice de dónde salen.
-
-## Qué contiene de trabajo de otros
-
-**Parches contra Aurora.** `patches/aurora-uwp.patch` (22 archivos) y `tools/parche-aurora.py`
-(7 cambios) modifican [Aurora](https://github.com/encounter/aurora), que es **MIT**,
-© 2022 Luke Street. La MIT permite versiones modificadas; este repositorio se publica bajo
-[esa misma licencia](LICENSE), y el aviso de copyright de Aurora viaja con él.
-
-**Nada de Wiicompiled.** Wiicompiled no publica ninguna licencia propia —la carpeta `licenses/` que
-instala solo tiene las del código de terceros que incluye (Aurora, CppWinRT, nodtool, el runtime de
-VC, las herramientas portables de compilación)—. Sin una licencia que lo permita, **aquí no se
-reproduce nada de su código**: ni como diff, ni como anclas de parche, ni como líneas citadas. Los
-doce cambios que su runtime necesita para funcionar dentro de un App Container están *descritos* en
-`docs/HOW-IT-WORKS.es.md` —qué archivo, cuál es el problema y qué hace el cambio—. Eso es una
-descripción técnica, del mismo tipo que cualquier informe sobre el software de otro, y no lleva
-código suyo.
-
-Las herramientas de `tools/` son propias: trabajan con nombres de objetos, de bibliotecas y opciones
-del enlazador, y no citan código de nadie.
+**Ni ninguna de las bibliotecas de UWP**: Dawn, SDL3, `nod`, `libuwp`, `dxcompiler`, libpng y zlib son
+binarios de otros. La guía dice de dónde salen.
 
 **Aquí no hay capturas de pantalla.** Una captura de esto funcionando sería casi toda arte de
 Nintendo.
+
+## Qué contiene de trabajo de otros, y con qué permiso
+
+`tools/parchar_uwp.py` cita las líneas que cambia. Se contó antes de publicar: **37 parches en 17 archivos.**
+
+| Árbol | Parches | Su licencia | Por qué se puede |
+|---|---|---|---|
+| El `runtime/` de Wiicompiled | **26**, en 10 archivos | **GPL-3.0** | La GPL concede el derecho a modificar y redistribuir, siempre que la obra derivada lleve la misma licencia. Este repositorio es **GPL-3.0** |
+| Crypto++, dentro de ese mismo `runtime/` | **2**, en 1 archivo | **Boost Software License 1.0**, y dominio público archivo por archivo | Permite versiones modificadas y es compatible con la GPL-3.0 |
+| [Aurora](https://github.com/encounter/aurora) | **9**, en 6 archivos | **MIT**, © 2022 Luke Street | La MIT permite versiones modificadas y es compatible con la GPL-3.0. Su aviso de copyright está abajo |
+
+`src/uwp_main.cpp` sigue el esquema de la entrada UWP de Dusklight, de SternXD. Las herramientas de `tools/` y
+la semilla de `src/semilla.cpp` son propias.
+
+### La licencia de Aurora
+
+Se deja en inglés, que es el texto que vale:
+
+> MIT License
+>
+> Copyright (c) 2022 Luke Street
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+> documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+> the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+> to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+> the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+> THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+> CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+> IN THE SOFTWARE.
+
+## Correcciones a lo publicado antes
+
+Hasta la versión 1.0.2, este repositorio tenía dos errores sobre el trabajo de otros:
+
+- **Decía que Wiicompiled no tenía licencia.** Es GPL-3.0, y ya lo era. Por eso sus cambios solo estaban
+  descritos; ahora están aquí, con esa misma licencia, y este repositorio pasa de MIT a GPL-3.0.
+- **Publicaba `patches/aurora-uwp.patch` sin decir de quién era.** Es obra de **SternXD**, con **Daniel
+  Worley**: el commit «UWP: Add UWP support» de
+  [XboxEmulationHub/aurora](https://github.com/XboxEmulationHub/aurora), con licencia MIT. El juego nunca lo
+  llevó, y ni siquiera se podía aplicar a la Aurora de Wiicompiled 0.2.31. Se ha quitado.
 
 ## Retirada y contacto
 
