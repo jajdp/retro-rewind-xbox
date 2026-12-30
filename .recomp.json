@@ -1,0 +1,58 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Mario Kart Wii",
+  "wikidata": "Q838707",
+  "system": "Wii",
+  "type": "recomp",
+  "original": {
+    "region": "Europe",
+    "serial": "RMCP01",
+    "sha1": "4fde5ce38d68f632d92c5b0d52bbab0b1d355a95",
+    "crc32": "3a70d78b",
+    "size": 4699979776
+  },
+  "project": "Mario Kart Wii: Retro Rewind for Xbox (UWP port)",
+  "status": "playable",
+  "targets": [
+    "Xbox Series"
+  ],
+  "toolchain": [
+    "Wiicompiled",
+    "Aurora"
+  ],
+  "approach": "UWP port of what WiiCompiled, a static recompiler, produces, with Retro Rewind or without it; it draws with Aurora.",
+  "started": "2026-09-10",
+  "maintainers": [
+    {
+      "name": "jajdp",
+      "link": "https://github.com/jajdp"
+    }
+  ],
+  "links": [
+    {
+      "label": "Original project",
+      "url": "https://github.com/patchzyy/Wiicompiled"
+    },
+    {
+      "label": "Retro Rewind",
+      "url": "https://mkwiiki.org/wiki/Retro_Rewind"
+    },
+    {
+      "label": "Graphics library",
+      "url": "https://github.com/encounter/aurora"
+    }
+  ],
+  "help": [
+    "Go through every cup and report what fails",
+    "Make it go on where it was when the console closes it in the background"
+  ],
+  "tags": [
+    "xbox",
+    "uwp",
+    "dev-mode",
+    "racing",
+    "60fps",
+    "1080p"
+  ],
+  "notes": "This is a port: the recompilation comes from WiiCompiled, by patchzyy, and Retro Rewind is by its own team. This repository has what the Xbox needs, as a recipe to build it, with no executables. With Retro Rewind or without it, it runs at 60 FPS and 1080p in races of twelve, on Series X and on Series S. There is no online play. Still to check: every track and mode. If the console closes it in the background, it starts over."
+}
